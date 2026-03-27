@@ -1,0 +1,1282 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+    <title>Kule Tırmanışı</title>
+
+    <!-- ===== PWA DESTEĞİ ===== -->
+    <meta name="theme-color" content="#14141e">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Kule Tırmanışı">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="application-name" content="Kule Tırmanışı">
+    <meta name="description" content="Kule Tırmanışı - Beren Güde tarafından hazırlanmıştır">
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="icon-192.png">
+
+    <style>
+        /* ===== GENEL SAYFA STİLLERİ ===== */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a0f;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        /* ===== CANVAS KONTEYNIR ===== */
+        #gameContainer {
+            position: relative;
+            border: 2px solid #2a2a3a;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 0 40px rgba(80, 120, 255, 0.15), 0 0 80px rgba(80, 120, 255, 0.05);
+        }
+        canvas {
+            display: block;
+            background: #14141e;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+    // ============================================================
+    //  KULE TIRMANIŞI — Vertical Endless Runner
+    //  Oyunu Hazırlayan: Beren Güde
+    // ============================================================
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // ===== CANVAS BOYUTLARI =====
+    const W = 420;
+    const H = 700;
+    canvas.width = W;
+    canvas.height = H;
+
+    // ===== OYUN DURUMLARI =====
+    const STATE = { MENU: 0, PLAYING: 1, GAMEOVER: 2 };
+    let gameState = STATE.MENU;
+
+    // ===== RENKLER =====
+    const COLORS = {
+        bg: '#14141e',
+        platformNormal: '#3b82f6',   // mavi
+        platformMoving: '#22c55e',   // yeşil
+        platformBreaking: '#f97316', // turuncu
+        player: '#60a5fa',
+        playerDark: '#2563eb',
+        accent: '#a78bfa',
+        text: '#e2e8f0',
+        textDim: '#64748b',
+        danger: '#ef4444',
+        gold: '#fbbf24',
+        starColor: '#ffffff'
+    };
+
+    // ===== YILDIZLI ARKA PLAN =====
+    const stars = [];
+    for (let i = 0; i < 80; i++) {
+        stars.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
+            r: Math.random() * 1.5 + 0.3,
+            speed: Math.random() * 0.4 + 0.1,
+            alpha: Math.random() * 0.6 + 0.2,
+            twinkle: Math.random() * Math.PI * 2
+        });
+    }
+
+    // ===== OYUNCU DEĞİŞKENLERİ =====
+    let player = {};
+    const PLAYER_W = 30;
+    const PLAYER_H = 34;
+    const GRAVITY = 0.45;
+    const JUMP_FORCE = -11.5;
+    const MOVE_SPEED = 5.5;
+    const FRICTION = 0.88;
+
+    // ===== PLATFORM DEĞİŞKENLERİ =====
+    let platforms = [];
+    const PLATFORM_H = 12;
+    const MIN_PLAT_W = 55;
+    const MAX_PLAT_W = 120;
+    const PLAT_GAP_MIN = 55;
+    const PLAT_GAP_MAX = 90;
+
+    // ===== OYUN DEĞİŞKENLERİ =====
+    let score = 0;
+    let highScore = parseInt(localStorage.getItem('kuleTirmanisi_HS') || '0');
+    let platformsPassed = 0;
+    let gameSpeed = 1;
+    let baseScrollSpeed = 1.2;
+    let scrollSpeed = baseScrollSpeed;
+    let gameTime = 0;
+    let combo = 0;
+    let comboTimer = 0;
+    let shakeAmount = 0;
+    let lastPlatformY = 0;
+
+    // ===== PARTİKÜLLER =====
+    let particles = [];
+
+    // ===== GİRİŞ KONTROLÜ =====
+    const keys = {};
+    let touchLeft = false;
+    let touchRight = false;
+
+    // ===== MENÜ ANİMASYON =====
+    let menuTime = 0;
+    let menuPlatforms = []; // menü ekranı dekoratif platformlar
+
+    // ============================================================
+    //  BAŞLATMA FONKSİYONLARI
+    // ============================================================
+
+    /** Oyuncuyu başlangıç pozisyonuna getirir */
+    function initPlayer() {
+        player = {
+            x: W / 2 - PLAYER_W / 2,
+            y: H - 100,
+            vx: 0,
+            vy: 0,
+            onGround: false,
+            squash: 1,    // squash/stretch efekti
+            trail: [],     // iz efekti
+            facingRight: true,
+            jumpCount: 0
+        };
+    }
+
+    /** Platformları baştan oluşturur */
+    function initPlatforms() {
+        platforms = [];
+        // Başlangıç platformu (geniş, ortada)
+        platforms.push(createPlatform(W / 2 - 60, H - 60, 120, 'normal'));
+        // Yukarıya doğru platformlar diz
+        let y = H - 60;
+        for (let i = 0; i < 12; i++) {
+            y -= randomRange(PLAT_GAP_MIN, PLAT_GAP_MAX);
+            const pw = randomRange(MIN_PLAT_W, MAX_PLAT_W);
+            const px = randomRange(10, W - pw - 10);
+            platforms.push(createPlatform(px, y, pw, 'normal'));
+        }
+        lastPlatformY = y;
+    }
+
+    /** Menü dekoratif platformlarını oluştur */
+    function initMenuPlatforms() {
+        menuPlatforms = [];
+        for (let i = 0; i < 8; i++) {
+            const pw = randomRange(40, 90);
+            menuPlatforms.push({
+                x: randomRange(10, W - pw - 10),
+                y: randomRange(100, H - 50),
+                w: pw,
+                h: PLATFORM_H,
+                speed: randomRange(0.3, 0.8) * (Math.random() > 0.5 ? 1 : -1),
+                color: [COLORS.platformNormal, COLORS.platformMoving, COLORS.platformBreaking][Math.floor(Math.random() * 3)],
+                alpha: randomRange(0.15, 0.35)
+            });
+        }
+    }
+
+    /** Yeni platform oluştur */
+    function createPlatform(x, y, w, type) {
+        return {
+            x, y, w,
+            h: PLATFORM_H,
+            type: type,          // 'normal', 'moving', 'breaking'
+            alive: true,
+            moveDir: Math.random() > 0.5 ? 1 : -1,
+            moveSpeed: randomRange(1, 2.5),
+            breakTimer: 0,       // kırılma animasyonu
+            crackPhase: 0,
+            passed: false        // skor sayımı
+        };
+    }
+
+    /** Oyunu tamamen sıfırla ve başlat */
+    function startGame() {
+        score = 0;
+        platformsPassed = 0;
+        gameSpeed = 1;
+        scrollSpeed = baseScrollSpeed;
+        gameTime = 0;
+        combo = 0;
+        comboTimer = 0;
+        shakeAmount = 0;
+        particles = [];
+        initPlayer();
+        initPlatforms();
+        gameState = STATE.PLAYING;
+    }
+
+    // ============================================================
+    //  YARDIMCI FONKSİYONLAR
+    // ============================================================
+
+    function randomRange(min, max) {
+        return Math.random() * (max - min) + min;
+    }
+
+    function lerp(a, b, t) {
+        return a + (b - a) * t;
+    }
+
+    /** Partikül ekle */
+    function spawnParticles(x, y, count, color, speedMult) {
+        for (let i = 0; i < count; i++) {
+            particles.push({
+                x, y,
+                vx: (Math.random() - 0.5) * 4 * (speedMult || 1),
+                vy: (Math.random() - 1) * 3 * (speedMult || 1),
+                life: 1,
+                decay: randomRange(0.015, 0.04),
+                size: randomRange(2, 5),
+                color: color
+            });
+        }
+    }
+
+    /** Zıplama partikülü */
+    function spawnJumpParticles(x, y) {
+        for (let i = 0; i < 8; i++) {
+            particles.push({
+                x: x + randomRange(-10, 10),
+                y: y,
+                vx: (Math.random() - 0.5) * 3,
+                vy: randomRange(-1.5, 0.5),
+                life: 1,
+                decay: randomRange(0.02, 0.05),
+                size: randomRange(2, 4),
+                color: COLORS.accent
+            });
+        }
+    }
+
+    /** Ölüm patlama partikülü */
+    function spawnDeathParticles(x, y) {
+        const deathColors = ['#ef4444', '#f97316', '#fbbf24', '#60a5fa', '#a78bfa'];
+        for (let i = 0; i < 35; i++) {
+            const angle = (Math.PI * 2 / 35) * i;
+            const speed = randomRange(2, 7);
+            particles.push({
+                x, y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                life: 1,
+                decay: randomRange(0.008, 0.025),
+                size: randomRange(3, 7),
+                color: deathColors[Math.floor(Math.random() * deathColors.length)]
+            });
+        }
+    }
+
+    // ============================================================
+    //  GÜNCELLEME (UPDATE) FONKSİYONLARI
+    // ============================================================
+
+    /** Ana oyun güncelleme döngüsü */
+    function update() {
+        if (gameState === STATE.MENU) {
+            updateMenu();
+            return;
+        }
+        if (gameState === STATE.GAMEOVER) {
+            updateParticles();
+            shakeAmount *= 0.92;
+            return;
+        }
+
+        gameTime += 1 / 60;
+
+        // Hız artışı — zamanla oyun hızlanır (maks 7x)
+        gameSpeed = Math.min(1 + gameTime * 0.035, 7);
+        scrollSpeed = baseScrollSpeed * gameSpeed;
+
+        // Kombo zamanlayıcı
+        if (comboTimer > 0) {
+            comboTimer -= 1 / 60;
+            if (comboTimer <= 0) combo = 0;
+        }
+
+        // Ekran sarsıntısı azalması
+        shakeAmount *= 0.9;
+
+        updatePlayer();
+        updatePlatforms();
+        updateParticles();
+        checkGameOver();
+        updateScore();
+    }
+
+    /** Oyuncuyu güncelle */
+    function updatePlayer() {
+        // Yatay hareket
+        if (keys['ArrowLeft'] || keys['KeyA'] || touchLeft) {
+            player.vx -= MOVE_SPEED * 0.3;
+            player.facingRight = false;
+        }
+        if (keys['ArrowRight'] || keys['KeyD'] || touchRight) {
+            player.vx += MOVE_SPEED * 0.3;
+            player.facingRight = true;
+        }
+
+        // Sürtünme
+        player.vx *= FRICTION;
+
+        // Hız sınırı
+        if (Math.abs(player.vx) > MOVE_SPEED) {
+            player.vx = MOVE_SPEED * Math.sign(player.vx);
+        }
+
+        // Yerçekimi
+        player.vy += GRAVITY;
+
+        // Pozisyon güncelle
+        player.x += player.vx;
+        player.y += player.vy;
+
+        // Squash/stretch efektini normale döndür
+        player.squash = lerp(player.squash, 1, 0.12);
+
+        // Ekranın kenarlarından geçme (wrap-around)
+        if (player.x + PLAYER_W < 0) player.x = W;
+        if (player.x > W) player.x = -PLAYER_W;
+
+        // Platformlarla çarpışma kontrolü (tek yönlü — sadece yukarıdan)
+        player.onGround = false;
+        for (const plat of platforms) {
+            if (!plat.alive) continue;
+            if (
+                player.vy > 0 &&
+                player.x + PLAYER_W > plat.x + 4 &&
+                player.x < plat.x + plat.w - 4 &&
+                player.y + PLAYER_H >= plat.y &&
+                player.y + PLAYER_H <= plat.y + plat.h + player.vy + 2
+            ) {
+                // Platform üzerine indiğinde
+                player.y = plat.y - PLAYER_H;
+                player.vy = JUMP_FORCE;
+                player.onGround = true;
+                player.squash = 0.6; // ezilme efekti
+                player.jumpCount++;
+
+                // Kombo sistemi
+                combo++;
+                comboTimer = 2;
+
+                // Zıplama partikülü
+                spawnJumpParticles(player.x + PLAYER_W / 2, plat.y);
+
+                // Kırılan platform kontrolü
+                if (plat.type === 'breaking') {
+                    plat.breakTimer = 1;
+                    shakeAmount = 3;
+                }
+
+                break;
+            }
+        }
+
+        // İz efekti güncelle
+        if (Math.abs(player.vy) > 2 || Math.abs(player.vx) > 1) {
+            player.trail.push({ x: player.x + PLAYER_W / 2, y: player.y + PLAYER_H / 2, alpha: 0.5 });
+        }
+        if (player.trail.length > 8) player.trail.shift();
+        for (const t of player.trail) t.alpha *= 0.88;
+        player.trail = player.trail.filter(t => t.alpha > 0.02);
+    }
+
+    /** Platformları güncelle */
+    function updatePlatforms() {
+        for (const plat of platforms) {
+            // Platformlar aşağıya kayar (kamera efekti)
+            plat.y += scrollSpeed;
+
+            // Hareketli platformlar
+            if (plat.type === 'moving' && plat.alive) {
+                plat.x += plat.moveDir * plat.moveSpeed;
+                if (plat.x <= 5 || plat.x + plat.w >= W - 5) {
+                    plat.moveDir *= -1;
+                }
+            }
+
+            // Kırılan platform animasyonu
+            if (plat.type === 'breaking' && plat.breakTimer > 0) {
+                plat.breakTimer -= 0.04;
+                plat.crackPhase += 0.1;
+                if (plat.breakTimer <= 0) {
+                    plat.alive = false;
+                    spawnParticles(plat.x + plat.w / 2, plat.y, 12, COLORS.platformBreaking, 1.5);
+                }
+            }
+
+            // Platformlardan skor hesapla
+            if (!plat.passed && plat.y > player.y + PLAYER_H) {
+                plat.passed = true;
+                platformsPassed++;
+            }
+        }
+
+        // Oyuncu da aşağı kayma efektiyle birlikte hareket eder
+        player.y += scrollSpeed;
+
+        // Ekrandan çıkan platformları temizle
+        platforms = platforms.filter(p => p.y < H + 30);
+
+        // Yeni platformlar ekle
+        while (lastPlatformY + scrollSpeed > -50) {
+            lastPlatformY -= randomRange(PLAT_GAP_MIN, PLAT_GAP_MAX);
+            const pw = randomRange(MIN_PLAT_W, MAX_PLAT_W);
+            const px = randomRange(10, W - pw - 10);
+
+            // Hız 3x üzerindeyse hareketli platform şansı
+            let type = 'normal';
+            if (gameSpeed >= 3 && Math.random() < 0.25) {
+                type = 'moving';
+            }
+            // Hız 4x üzerindeyse kırılan platform şansı
+            if (gameSpeed >= 4 && Math.random() < 0.18) {
+                type = 'breaking';
+            }
+
+            platforms.push(createPlatform(px, lastPlatformY, pw, type));
+        }
+        lastPlatformY += scrollSpeed;
+    }
+
+    /** Partikül güncelle */
+    function updateParticles() {
+        for (const p of particles) {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.vy += 0.05;
+            p.life -= p.decay;
+        }
+        particles = particles.filter(p => p.life > 0);
+    }
+
+    /** Skoru güncelle */
+    function updateScore() {
+        const comboMult = Math.min(combo, 20);
+        score = Math.floor(gameTime * 10 + platformsPassed * 15 + comboMult * 5);
+    }
+
+    /** Oyun bitiş kontrolü */
+    function checkGameOver() {
+        if (player.y > H + 40) {
+            gameState = STATE.GAMEOVER;
+            spawnDeathParticles(player.x + PLAYER_W / 2, Math.min(player.y, H - 20));
+            shakeAmount = 10;
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('kuleTirmanisi_HS', highScore.toString());
+            }
+        }
+    }
+
+    /** Menü güncellemesi */
+    function updateMenu() {
+        menuTime += 1 / 60;
+        for (const mp of menuPlatforms) {
+            mp.x += mp.speed;
+            if (mp.x < -mp.w) mp.x = W;
+            if (mp.x > W) mp.x = -mp.w;
+        }
+    }
+
+    // ============================================================
+    //  ÇİZİM (RENDER) FONKSİYONLARI
+    // ============================================================
+
+    /** Ana çizim fonksiyonu */
+    function draw() {
+        ctx.save();
+
+        // Ekran sarsıntısı
+        if (shakeAmount > 0.5) {
+            ctx.translate(
+                (Math.random() - 0.5) * shakeAmount,
+                (Math.random() - 0.5) * shakeAmount
+            );
+        }
+
+        // Arka plan
+        drawBackground();
+
+        if (gameState === STATE.MENU) {
+            drawMenu();
+        } else if (gameState === STATE.PLAYING) {
+            drawPlatforms();
+            drawPlayer();
+            drawParticles();
+            drawHUD();
+        } else if (gameState === STATE.GAMEOVER) {
+            drawPlatforms();
+            drawParticles();
+            drawGameOver();
+        }
+
+        ctx.restore();
+    }
+
+    /** Yıldızlı arka plan çizimi */
+    function drawBackground() {
+        // Gradient arka plan
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, '#0c0c1a');
+        grad.addColorStop(0.5, '#14141e');
+        grad.addColorStop(1, '#1a1a2e');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Yıldızlar (parallax)
+        for (const s of stars) {
+            s.y += s.speed * (gameState === STATE.PLAYING ? scrollSpeed * 0.2 : 0.3);
+            if (s.y > H) { s.y = 0; s.x = Math.random() * W; }
+            s.twinkle += 0.03;
+            const alpha = s.alpha * (0.6 + 0.4 * Math.sin(s.twinkle));
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+            ctx.fill();
+        }
+    }
+
+    /** Platform çizimi */
+    function drawPlatforms() {
+        for (const plat of platforms) {
+            if (!plat.alive) continue;
+
+            let color;
+            if (plat.type === 'normal') color = COLORS.platformNormal;
+            else if (plat.type === 'moving') color = COLORS.platformMoving;
+            else color = COLORS.platformBreaking;
+
+            ctx.save();
+
+            // Kırılan platform titreme efekti
+            if (plat.type === 'breaking' && plat.breakTimer > 0) {
+                ctx.translate(
+                    (Math.random() - 0.5) * 4 * plat.breakTimer,
+                    (Math.random() - 0.5) * 2 * plat.breakTimer
+                );
+                ctx.globalAlpha = plat.breakTimer;
+            }
+
+            // Platform gövdesi
+            const radius = 6;
+            ctx.beginPath();
+            ctx.moveTo(plat.x + radius, plat.y);
+            ctx.lineTo(plat.x + plat.w - radius, plat.y);
+            ctx.quadraticCurveTo(plat.x + plat.w, plat.y, plat.x + plat.w, plat.y + radius);
+            ctx.lineTo(plat.x + plat.w, plat.y + plat.h - radius);
+            ctx.quadraticCurveTo(plat.x + plat.w, plat.y + plat.h, plat.x + plat.w - radius, plat.y + plat.h);
+            ctx.lineTo(plat.x + radius, plat.y + plat.h);
+            ctx.quadraticCurveTo(plat.x, plat.y + plat.h, plat.x, plat.y + plat.h - radius);
+            ctx.lineTo(plat.x, plat.y + radius);
+            ctx.quadraticCurveTo(plat.x, plat.y, plat.x + radius, plat.y);
+            ctx.closePath();
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            // Üst yüzey parlaklık
+            ctx.beginPath();
+            ctx.moveTo(plat.x + radius, plat.y);
+            ctx.lineTo(plat.x + plat.w - radius, plat.y);
+            ctx.quadraticCurveTo(plat.x + plat.w, plat.y, plat.x + plat.w, plat.y + 3);
+            ctx.lineTo(plat.x, plat.y + 3);
+            ctx.quadraticCurveTo(plat.x, plat.y, plat.x + radius, plat.y);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(255,255,255,0.25)';
+            ctx.fill();
+
+            // Hareketli platform ok işaretleri
+            if (plat.type === 'moving') {
+                ctx.fillStyle = 'rgba(255,255,255,0.5)';
+                ctx.font = 'bold 9px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('◄►', plat.x + plat.w / 2, plat.y + plat.h - 2);
+            }
+
+            // Kırılan platform çatlak işareti
+            if (plat.type === 'breaking' && plat.breakTimer <= 0) {
+                ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(plat.x + plat.w * 0.3, plat.y + 2);
+                ctx.lineTo(plat.x + plat.w * 0.45, plat.y + plat.h / 2);
+                ctx.lineTo(plat.x + plat.w * 0.35, plat.y + plat.h - 2);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(plat.x + plat.w * 0.65, plat.y + 2);
+                ctx.lineTo(plat.x + plat.w * 0.55, plat.y + plat.h - 2);
+                ctx.stroke();
+            }
+
+            ctx.restore();
+        }
+    }
+
+    /** Oyuncu çizimi */
+    function drawPlayer() {
+        ctx.save();
+
+        // İz efekti
+        for (const t of player.trail) {
+            ctx.beginPath();
+            ctx.arc(t.x, t.y, 4, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(96, 165, 250, ${t.alpha * 0.4})`;
+            ctx.fill();
+        }
+
+        // Kombo aura
+        if (combo >= 3) {
+            const auraAlpha = Math.min(combo * 0.04, 0.35);
+            const auraSize = 25 + combo * 1.5;
+            const auraGrad = ctx.createRadialGradient(
+                player.x + PLAYER_W / 2, player.y + PLAYER_H / 2, 5,
+                player.x + PLAYER_W / 2, player.y + PLAYER_H / 2, auraSize
+            );
+            auraGrad.addColorStop(0, `rgba(167, 139, 250, ${auraAlpha})`);
+            auraGrad.addColorStop(1, 'rgba(167, 139, 250, 0)');
+            ctx.fillStyle = auraGrad;
+            ctx.fillRect(
+                player.x + PLAYER_W / 2 - auraSize,
+                player.y + PLAYER_H / 2 - auraSize,
+                auraSize * 2, auraSize * 2
+            );
+        }
+
+        // Squash/stretch transform
+        const cx = player.x + PLAYER_W / 2;
+        const cy = player.y + PLAYER_H;
+        ctx.translate(cx, cy);
+        ctx.scale(1 / player.squash, player.squash);
+        ctx.translate(-cx, -cy);
+
+        // Gövde
+        const bx = player.x;
+        const by = player.y;
+        const bw = PLAYER_W;
+        const bh = PLAYER_H;
+
+        // Gölge
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath();
+        ctx.ellipse(bx + bw / 2, by + bh + 3, bw / 2.5, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ana gövde (yuvarlak kare)
+        const br = 7;
+        ctx.beginPath();
+        ctx.moveTo(bx + br, by);
+        ctx.lineTo(bx + bw - br, by);
+        ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + br);
+        ctx.lineTo(bx + bw, by + bh - br);
+        ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - br, by + bh);
+        ctx.lineTo(bx + br, by + bh);
+        ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - br);
+        ctx.lineTo(bx, by + br);
+        ctx.quadraticCurveTo(bx, by, bx + br, by);
+        ctx.closePath();
+
+        // Gradient gövde
+        const bodyGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
+        bodyGrad.addColorStop(0, COLORS.player);
+        bodyGrad.addColorStop(1, COLORS.playerDark);
+        ctx.fillStyle = bodyGrad;
+        ctx.fill();
+
+        // Gövde çerçeve
+        ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Gözler
+        const eyeOffsetX = player.facingRight ? 3 : -3;
+        // Sol göz
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.ellipse(bx + bw * 0.33 + eyeOffsetX, by + bh * 0.38, 4, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(bx + bw * 0.33 + eyeOffsetX + (player.facingRight ? 1 : -1), by + bh * 0.38, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sağ göz
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.ellipse(bx + bw * 0.67 + eyeOffsetX, by + bh * 0.38, 4, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(bx + bw * 0.67 + eyeOffsetX + (player.facingRight ? 1 : -1), by + bh * 0.38, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Göz parıltısı
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.beginPath();
+        ctx.arc(bx + bw * 0.33 + eyeOffsetX + 1.5, by + bh * 0.35, 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(bx + bw * 0.67 + eyeOffsetX + 1.5, by + bh * 0.35, 1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ağız
+        if (player.vy < 0) {
+            // Zıplarken mutlu ağız
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(bx + bw / 2 + eyeOffsetX * 0.3, by + bh * 0.68, 5, 0.1 * Math.PI, 0.9 * Math.PI);
+            ctx.stroke();
+        } else {
+            // Düşerken şaşkın ağız
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.ellipse(bx + bw / 2 + eyeOffsetX * 0.3, by + bh * 0.7, 3, 4, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        ctx.restore();
+    }
+
+    /** Partikül çizimi */
+    function drawParticles() {
+        for (const p of particles) {
+            ctx.globalAlpha = p.life;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    /** HUD (skor, bilgi paneli) çizimi */
+    function drawHUD() {
+        // Skor paneli (sol üst)
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        roundRect(10, 10, 140, 70, 8);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = 1;
+        roundRect(10, 10, 140, 70, 8);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.textDim;
+        ctx.font = '11px "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('SKOR', 22, 30);
+
+        ctx.fillStyle = COLORS.text;
+        ctx.font = 'bold 22px "Segoe UI", sans-serif';
+        ctx.fillText(score.toString(), 22, 54);
+
+        // Hız göstergesi (sağ üst)
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        roundRect(W - 105, 10, 95, 70, 8);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        roundRect(W - 105, 10, 95, 70, 8);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.textDim;
+        ctx.font = '11px "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('HIZ', W - 93, 30);
+
+        const speedColor = gameSpeed < 3 ? COLORS.platformMoving :
+                           gameSpeed < 5 ? COLORS.gold :
+                           COLORS.danger;
+        ctx.fillStyle = speedColor;
+        ctx.font = 'bold 20px "Segoe UI", sans-serif';
+        ctx.fillText(gameSpeed.toFixed(1) + 'x', W - 93, 54);
+
+        // Hız barı
+        const barW = 75;
+        const barH = 4;
+        const barX = W - 93;
+        const barY = 62;
+        ctx.fillStyle = 'rgba(255,255,255,0.1)';
+        ctx.fillRect(barX, barY, barW, barH);
+        ctx.fillStyle = speedColor;
+        ctx.fillRect(barX, barY, barW * Math.min(gameSpeed / 7, 1), barH);
+
+        // Kombo göstergesi
+        if (combo >= 2) {
+            const comboAlpha = Math.min(comboTimer, 1);
+            ctx.save();
+            ctx.globalAlpha = comboAlpha;
+            ctx.fillStyle = COLORS.accent;
+            ctx.font = 'bold 16px "Segoe UI", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`KOMBO x${combo}`, W / 2, 50);
+
+            if (combo >= 5) {
+                ctx.fillStyle = COLORS.gold;
+                ctx.font = '11px "Segoe UI", sans-serif';
+                ctx.fillText(`+${Math.min(combo, 20) * 5} bonus`, W / 2, 66);
+            }
+            ctx.restore();
+        }
+
+        // En yüksek skor göstergesi
+        if (highScore > 0) {
+            ctx.fillStyle = COLORS.textDim;
+            ctx.font = '10px "Segoe UI", sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(`EN YÜKSEK: ${highScore}`, 22, 72);
+        }
+    }
+
+    /** Yuvarlak köşeli dikdörtgen yardımcısı */
+    function roundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+    }
+
+    // ============================================================
+    //  MENÜ ve GAME OVER EKRANLARı
+    // ============================================================
+
+    /** Menü ekranı çizimi */
+    function drawMenu() {
+        // Dekoratif platformlar
+        for (const mp of menuPlatforms) {
+            ctx.globalAlpha = mp.alpha;
+            ctx.fillStyle = mp.color;
+            roundRect(mp.x, mp.y, mp.w, mp.h, 5);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Başlık arka plan efekti
+        const titleGlow = ctx.createRadialGradient(W / 2, 185, 10, W / 2, 185, 180);
+        titleGlow.addColorStop(0, 'rgba(96, 165, 250, 0.08)');
+        titleGlow.addColorStop(1, 'rgba(96, 165, 250, 0)');
+        ctx.fillStyle = titleGlow;
+        ctx.fillRect(0, 50, W, 280);
+
+        // Kule ikonu (basit piksel kule)
+        drawTowerIcon(W / 2, 120);
+
+        // Başlık
+        ctx.fillStyle = COLORS.text;
+        ctx.font = 'bold 36px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('KULE', W / 2, 225);
+        ctx.fillStyle = COLORS.player;
+        ctx.fillText('TIRMANIŞI', W / 2, 265);
+
+        // Hazırlayan bilgisi
+        ctx.fillStyle = COLORS.gold;
+        ctx.font = 'bold 14px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Oyunu Hazırlayan: Beren Güde', W / 2, 300);
+
+        // En yüksek skor
+        if (highScore > 0) {
+            ctx.fillStyle = COLORS.gold;
+            ctx.font = '14px "Segoe UI", sans-serif';
+            ctx.fillText(`🏆 En Yüksek Skor: ${highScore}`, W / 2, 335);
+        }
+
+        // Başlat butonu
+        const btnY = 380;
+        const btnW = 200;
+        const btnH = 52;
+        const pulse = Math.sin(menuTime * 3) * 3;
+
+        // Buton glow
+        ctx.shadowColor = COLORS.player;
+        ctx.shadowBlur = 15 + pulse;
+        ctx.fillStyle = COLORS.playerDark;
+        roundRect(W / 2 - btnW / 2, btnY - pulse / 2, btnW, btnH + pulse, 12);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // Buton gradient
+        const btnGrad = ctx.createLinearGradient(0, btnY, 0, btnY + btnH);
+        btnGrad.addColorStop(0, COLORS.player);
+        btnGrad.addColorStop(1, COLORS.playerDark);
+        ctx.fillStyle = btnGrad;
+        roundRect(W / 2 - btnW / 2, btnY - pulse / 2, btnW, btnH + pulse, 12);
+        ctx.fill();
+
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 18px "Segoe UI", sans-serif';
+        ctx.fillText('▶  BAŞLAT', W / 2, btnY + btnH / 2 + 6);
+
+        // Kontrol bilgileri
+        ctx.fillStyle = COLORS.textDim;
+        ctx.font = '12px "Segoe UI", sans-serif';
+        ctx.fillText('← → veya A / D ile hareket et', W / 2, 480);
+        ctx.fillText('Platformlara basarak zıpla!', W / 2, 500);
+
+        // Platform türleri açıklama
+        const infoY = 545;
+        ctx.font = '11px "Segoe UI", sans-serif';
+
+        // Mavi platform
+        ctx.fillStyle = COLORS.platformNormal;
+        ctx.fillRect(W / 2 - 140, infoY, 25, 8);
+        ctx.fillStyle = COLORS.textDim;
+        ctx.textAlign = 'left';
+        ctx.fillText('Normal', W / 2 - 108, infoY + 8);
+
+        // Yeşil platform
+        ctx.fillStyle = COLORS.platformMoving;
+        ctx.fillRect(W / 2 - 30, infoY, 25, 8);
+        ctx.fillStyle = COLORS.textDim;
+        ctx.fillText('Hareketli', W / 2 + 2, infoY + 8);
+
+        // Turuncu platform
+        ctx.fillStyle = COLORS.platformBreaking;
+        ctx.fillRect(W / 2 + 80, infoY, 25, 8);
+        ctx.fillStyle = COLORS.textDim;
+        ctx.fillText('Kırılan', W / 2 + 112, infoY + 8);
+
+        // Mobil bilgi
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+        ctx.font = '10px "Segoe UI", sans-serif';
+        ctx.fillText('Mobilde ekranın soluna/sağına dokun', W / 2, H - 30);
+    }
+
+    /** Dekoratif kule ikonu çizimi */
+    function drawTowerIcon(cx, cy) {
+        ctx.save();
+        const blocks = [
+            { x: -12, y: -40, w: 24, h: 12, c: COLORS.platformNormal },
+            { x: -18, y: -25, w: 36, h: 12, c: COLORS.platformMoving },
+            { x: -24, y: -10, w: 48, h: 12, c: COLORS.platformBreaking },
+            { x: -30, y: 5, w: 60, h: 12, c: COLORS.platformNormal },
+        ];
+        for (const b of blocks) {
+            ctx.fillStyle = b.c;
+            roundRect(cx + b.x, cy + b.y, b.w, b.h, 4);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.2)';
+            ctx.fillRect(cx + b.x + 3, cy + b.y + 1, b.w - 6, 3);
+        }
+        // Bayrak
+        ctx.fillStyle = COLORS.danger;
+        ctx.fillRect(cx, cy - 55, 2, 18);
+        ctx.beginPath();
+        ctx.moveTo(cx + 2, cy - 55);
+        ctx.lineTo(cx + 14, cy - 49);
+        ctx.lineTo(cx + 2, cy - 43);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+
+    /** Game Over ekranı */
+    function drawGameOver() {
+        // Karartma
+        ctx.fillStyle = 'rgba(10, 10, 15, 0.75)';
+        ctx.fillRect(0, 0, W, H);
+
+        // Game Over kutusu
+        const boxW = 300;
+        const boxH = 320;
+        const boxX = W / 2 - boxW / 2;
+        const boxY = H / 2 - boxH / 2 - 20;
+
+        ctx.fillStyle = 'rgba(20, 20, 35, 0.95)';
+        roundRect(boxX, boxY, boxW, boxH, 16);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = 1;
+        roundRect(boxX, boxY, boxW, boxH, 16);
+        ctx.stroke();
+
+        // Başlık
+        ctx.fillStyle = COLORS.danger;
+        ctx.font = 'bold 28px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('OYUN BİTTİ!', W / 2, boxY + 50);
+
+        // Skor bilgileri
+        ctx.fillStyle = COLORS.textDim;
+        ctx.font = '13px "Segoe UI", sans-serif';
+        ctx.fillText('SKOR', W / 2, boxY + 90);
+
+        ctx.fillStyle = COLORS.text;
+        ctx.font = 'bold 40px "Segoe UI", sans-serif';
+        ctx.fillText(score.toString(), W / 2, boxY + 135);
+
+        // Yeni rekor mu?
+        if (score >= highScore && score > 0) {
+            ctx.fillStyle = COLORS.gold;
+            ctx.font = 'bold 14px "Segoe UI", sans-serif';
+            ctx.fillText('🏆 YENİ REKOR!', W / 2, boxY + 160);
+        }
+
+        // İstatistikler
+        ctx.fillStyle = COLORS.textDim;
+        ctx.font = '12px "Segoe UI", sans-serif';
+        ctx.fillText(`Platform: ${platformsPassed}  |  Süre: ${gameTime.toFixed(1)}s  |  Maks Hız: ${gameSpeed.toFixed(1)}x`, W / 2, boxY + 190);
+
+        ctx.fillText(`En Yüksek Skor: ${highScore}`, W / 2, boxY + 215);
+
+        // Tekrar Dene butonu
+        const btnY2 = boxY + 240;
+        const btnW2 = 180;
+        const btnH2 = 48;
+
+        const btnGrad2 = ctx.createLinearGradient(0, btnY2, 0, btnY2 + btnH2);
+        btnGrad2.addColorStop(0, COLORS.platformMoving);
+        btnGrad2.addColorStop(1, '#16a34a');
+        ctx.fillStyle = btnGrad2;
+        roundRect(W / 2 - btnW2 / 2, btnY2, btnW2, btnH2, 10);
+        ctx.fill();
+
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 16px "Segoe UI", sans-serif';
+        ctx.fillText('🔄 TEKRAR DENE', W / 2, btnY2 + btnH2 / 2 + 6);
+
+        // Ana menüye dön
+        ctx.fillStyle = COLORS.textDim;
+        ctx.font = '12px "Segoe UI", sans-serif';
+        ctx.fillText('ESC — Ana Menü', W / 2, boxY + boxH - 15);
+    }
+
+    // ============================================================
+    //  GİRİŞ KONTROL (INPUT) SİSTEMİ
+    // ============================================================
+
+    // Klavye
+    window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+
+        if (e.code === 'Space' || e.code === 'Enter') {
+            if (gameState === STATE.MENU) startGame();
+            else if (gameState === STATE.GAMEOVER) startGame();
+        }
+        if (e.code === 'Escape' && gameState === STATE.GAMEOVER) {
+            gameState = STATE.MENU;
+        }
+    });
+    window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+    });
+
+    // Fare tıklama (butonlar)
+    canvas.addEventListener('click', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = W / rect.width;
+        const scaleY = H / rect.height;
+        const mx = (e.clientX - rect.left) * scaleX;
+        const my = (e.clientY - rect.top) * scaleY;
+
+        if (gameState === STATE.MENU) {
+            // Başlat butonu
+            const btnY = 380;
+            const btnW = 200;
+            const btnH = 52;
+            if (mx > W / 2 - btnW / 2 && mx < W / 2 + btnW / 2 &&
+                my > btnY && my < btnY + btnH) {
+                startGame();
+            }
+        } else if (gameState === STATE.GAMEOVER) {
+            // Tekrar dene butonu
+            const boxY = H / 2 - 160 - 20;
+            const btnY2 = boxY + 240;
+            const btnW2 = 180;
+            const btnH2 = 48;
+            if (mx > W / 2 - btnW2 / 2 && mx < W / 2 + btnW2 / 2 &&
+                my > btnY2 && my < btnY2 + btnH2) {
+                startGame();
+            }
+        }
+    });
+
+    // Dokunmatik kontroller (mobil)
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        for (const touch of e.touches) {
+            const tx = (touch.clientX - rect.left) / rect.width;
+            if (gameState === STATE.PLAYING) {
+                if (tx < 0.5) touchLeft = true;
+                else touchRight = true;
+            } else {
+                // Menü/game over — tıklama olarak işle
+                const scaleX = W / rect.width;
+                const scaleY = H / rect.height;
+                const mx = (touch.clientX - rect.left) * scaleX;
+                const my = (touch.clientY - rect.top) * scaleY;
+
+                if (gameState === STATE.MENU) {
+                    const btnY = 380;
+                    const btnW = 200;
+                    const btnH = 52;
+                    if (mx > W / 2 - btnW / 2 && mx < W / 2 + btnW / 2 &&
+                        my > btnY && my < btnY + btnH) {
+                        startGame();
+                    }
+                } else if (gameState === STATE.GAMEOVER) {
+                    const boxY = H / 2 - 160 - 20;
+                    const btnY2 = boxY + 240;
+                    const btnW2 = 180;
+                    const btnH2 = 48;
+                    if (mx > W / 2 - btnW2 / 2 && mx < W / 2 + btnW2 / 2 &&
+                        my > btnY2 && my < btnY2 + btnH2) {
+                        startGame();
+                    }
+                }
+            }
+        }
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', (e) => {
+        e.preventDefault();
+        touchLeft = false;
+        touchRight = false;
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+    }, { passive: false });
+
+    // ============================================================
+    //  ANA OYUN DÖNGÜSÜ
+    // ============================================================
+
+    initMenuPlatforms();
+
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    gameLoop();
+
+    // ===== PWA: Service Worker Kaydı =====
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js')
+            .then(() => console.log('Service Worker kayıtlı'))
+            .catch(err => console.log('SW hata:', err));
+    }
+    </script>
+
+    <script>
+    // ===== PWA İKONLARI OLUŞTUR (harici dosya gerekmez) =====
+    function generateIcon(size) {
+        const c = document.createElement('canvas');
+        c.width = size; c.height = size;
+        const x = c.getContext('2d');
+        const s = size / 192; // ölçek faktörü
+
+        // Arka plan
+        x.fillStyle = '#14141e';
+        x.fillRect(0, 0, size, size);
+
+        // Dış çerçeve
+        const g = x.createLinearGradient(0, 0, size, size);
+        g.addColorStop(0, '#4a9eff');
+        g.addColorStop(1, '#6c5ce7');
+        x.strokeStyle = g;
+        x.lineWidth = 8 * s;
+        x.beginPath();
+        x.roundRect(4*s, 4*s, size-8*s, size-8*s, 32*s);
+        x.stroke();
+
+        // Kule gövdesi
+        x.fillStyle = '#2a2a3a';
+        x.fillRect(60*s, 30*s, 72*s, 140*s);
+
+        // Platformlar
+        const colors = ['#4a9eff', '#00d2d3', '#ff6b6b', '#feca57', '#48dbfb'];
+        const platforms = [
+            {y: 40, w: 60}, {y: 65, w: 50}, {y: 90, w: 55},
+            {y: 115, w: 45}, {y: 140, w: 65}
+        ];
+        platforms.forEach((p, i) => {
+            x.fillStyle = colors[i];
+            x.shadowColor = colors[i];
+            x.shadowBlur = 6 * s;
+            const px = 96*s - (p.w*s)/2;
+            x.beginPath();
+            x.roundRect(px, p.y*s, p.w*s, 6*s, 3*s);
+            x.fill();
+        });
+        x.shadowBlur = 0;
+
+        // Karakter (en üst platformda)
+        x.fillStyle = '#4a9eff';
+        x.shadowColor = '#4a9eff';
+        x.shadowBlur = 10 * s;
+        x.fillRect(86*s, 24*s, 18*s, 18*s);
+        x.shadowBlur = 0;
+
+        // Gözler
+        x.fillStyle = '#fff';
+        x.fillRect(89*s, 29*s, 4*s, 5*s);
+        x.fillRect(97*s, 29*s, 4*s, 5*s);
+        x.fillStyle = '#14141e';
+        x.fillRect(90*s, 30*s, 2*s, 3*s);
+        x.fillRect(98*s, 30*s, 2*s, 3*s);
+
+        return c.toDataURL('image/png');
+    }
+
+    // İkonları oluştur ve kaydet
+    async function createAndCacheIcons() {
+        try {
+            const icon192 = generateIcon(192);
+            const icon512 = generateIcon(512);
+
+            // Data URL'yi blob'a çevir
+            const toBlob = async (dataUrl) => {
+                const res = await fetch(dataUrl);
+                return res.blob();
+            };
+
+            // Cache'e kaydet
+            const cache = await caches.open('kule-tirmanisi-v1');
+
+            const blob192 = await toBlob(icon192);
+            const blob512 = await toBlob(icon512);
+
+            await cache.put('/icon-192.png', new Response(blob192, {
+                headers: {'Content-Type': 'image/png'}
+            }));
+            await cache.put('/icon-512.png', new Response(blob512, {
+                headers: {'Content-Type': 'image/png'}
+            }));
+
+            console.log('PWA ikonları oluşturuldu');
+        } catch(e) {
+            console.log('İkon oluşturma hatası:', e);
+        }
+    }
+
+    createAndCacheIcons();
+    </script>
+</body>
+</html>
